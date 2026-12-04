@@ -47,9 +47,9 @@ NOT_CHECKED_MESSAGES = {
         "click 'Verify Location in Chrome', then run the audit again."
     ),
     "BLOCKED BY AMAZON": (
-        "Amazon showed a security check for {count} product(s), so they were not "
-        "checked. Turn off 'Run Chrome in the background', run them again and "
-        "complete the check in the Chrome window."
+        "Amazon showed a security check and it was not solved within 3 minutes, so "
+        "{count} product(s) were not checked. Run the audit again; when the check "
+        "appears, solve it in the Chrome window that opens and the audit continues."
     ),
     "FAILED": "{count} product page(s) could not be opened. Check those links or ASINs.",
 }

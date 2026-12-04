@@ -225,6 +225,7 @@ class BatchStopTests(unittest.TestCase):
         audit_engine.reset_engine()
         self.patches = [
             mock.patch.object(audit_engine, "AmazonBrowser", FakeBrowser),
+            mock.patch.object(audit_engine, "PAGE_GAP_SECONDS", 0),
             mock.patch.object(audit_engine, "read_product_page", fake_read),
         ]
         for patch in self.patches:

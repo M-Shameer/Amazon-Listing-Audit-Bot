@@ -130,6 +130,8 @@ def run_batch_audit(items, audit_type="Full Listing Audit", progress_callback=No
         if progress_callback:
             index = min(finished, count - 1) if count else 0
             asin = items[index]["asin"] if count else ""
+            if batch.notice:
+                asin = batch.notice
             progress_callback(finished, total, asin)
 
     results = batch.wait(on_progress)

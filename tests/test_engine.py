@@ -54,6 +54,7 @@ class EngineTests(unittest.TestCase):
         FakeBrowser.order = []
         self.patches = [
             mock.patch.object(audit_engine, "AmazonBrowser", FakeBrowser),
+            mock.patch.object(audit_engine, "PAGE_GAP_SECONDS", 0),
             mock.patch.object(audit_engine, "read_product_page", fake_read),
             mock.patch.object(audit_engine, "analyse_product", fake_analyse),
         ]
@@ -106,6 +107,47 @@ class EngineTests(unittest.TestCase):
         with engine._lock:
             engine._batches.append(audit_engine.Batch(items("E1", 5), "x", None, False, False))
             self.assertEqual(len(engine._upcoming(3)), 3)
+
+
+class SecurityCheckTests(unittest.TestCase):
+    """Amazon's check is never bypassed: the user solves it, or the audit stops."""
+
+    def setUp(self):
+        audit_engine.reset_engine()
+        self.reads = []
+
+        def blocked_once(browser, url, *args, **kwargs):
+            self.reads.append(url)
+            if len(self.reads) == 1:
+                return {"overall_status": "BLOCKED BY AMAZON", "errors": [], "_done": True}
+            return fake_read(browser, url)
+
+        self.patches = [
+            mock.patch.object(audit_engine, "AmazonBrowser", FakeBrowser),
+            mock.patch.object(audit_engine, "PAGE_GAP_SECONDS", 0),
+            mock.patch.object(audit_engine, "SLOW_GAP_SECONDS", 0),
+            mock.patch.object(audit_engine, "read_product_page", blocked_once),
+            mock.patch.object(audit_engine, "analyse_product", fake_analyse),
+        ]
+        for patch in self.patches:
+            patch.start()
+
+    def tearDown(self):
+        audit_engine.reset_engine()
+        for patch in self.patches:
+            patch.stop()
+
+    def test_solved_by_user_then_continues(self):
+        with mock.patch.object(audit_engine.AuditEngine, "_let_user_solve", return_value=True):
+            results = audit_engine.get_engine().submit(items("F1", 3)).wait()
+        self.assertEqual(len(self.reads), 4)          # the blocked product is read again
+        self.assertTrue(all(r.get("analysed") for r in results))
+
+    def test_not_solved_stops_at_once(self):
+        with mock.patch.object(audit_engine.AuditEngine, "_let_user_solve", return_value=False):
+            results = audit_engine.get_engine().submit(items("G1", 5)).wait()
+        self.assertEqual(len(self.reads), 1)          # no more pages after the check
+        self.assertTrue(all(r["overall_status"] == "BLOCKED BY AMAZON" for r in results))
 
 
 if __name__ == "__main__":

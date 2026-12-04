@@ -104,6 +104,7 @@ class AuditFlowTests(unittest.TestCase):
         audit_engine.reset_engine()
         self.addCleanup(audit_engine.reset_engine)
         with mock.patch.object(audit_engine, "AmazonBrowser", FakeBrowser), \
+             mock.patch.object(audit_engine, "PAGE_GAP_SECONDS", 0), \
              mock.patch.object(audit_service, "load_settings",
                                return_value={"expected_seller": "Northwind LTD"}), \
              mock.patch("modules.listing_content.extract_technical_details", return_value={}):

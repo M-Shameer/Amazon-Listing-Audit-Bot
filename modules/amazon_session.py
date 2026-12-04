@@ -76,7 +76,7 @@ SETTLE_PREFETCHED_MS = 100
 AMAZON_HOME = "https://www.amazon.co.uk/"
 
 # How many next products load in background tabs at the same time.
-PREFETCH_AHEAD = 3
+PREFETCH_AHEAD = 2
 
 # Amazon's own delivery-location box (the "Deliver to" link at the top).
 LOCATION_LINK = "#nav-global-location-popover-link, #glow-ingress-block"

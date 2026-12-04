@@ -51,7 +51,7 @@ NOT_CHECKED = {
     ),
     "BLOCKED BY AMAZON": (
         "Not checked: Amazon showed a security check",
-        "Turn off 'Run Chrome in the background', run again and complete the check in the window."
+        "Run the audit again. When the check appears, solve it in the Chrome window that opens."
     ),
     "FAILED": (
         "Not checked: the page could not be opened",

@@ -28,7 +28,9 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from modules.amazon_session import AmazonBrowser, PROFILE_GATE, PREFETCH_AHEAD
+from modules.amazon_session import (
+    AmazonBrowser, PROFILE_GATE, PREFETCH_AHEAD, is_security_challenge,
+)
 from services.audit_service import read_product_page, analyse_product
 
 
@@ -39,6 +41,21 @@ IDLE_CLOSE_SECONDS = 300
 ANALYSIS_WORKERS = 2
 
 STOP_STATUS = "LOCATION NOT VERIFIED"
+BLOCKED_STATUS = "BLOCKED BY AMAZON"
+
+# POLITE PACE. Opening many Amazon pages at once makes Amazon show its
+# security check (CAPTCHA). The bot never tries to get past that check;
+# it avoids causing it: a short gap between product pages, and a longer
+# gap (with no pages loaded ahead) once Amazon has shown a check.
+PAGE_GAP_SECONDS = 1.5
+SLOW_GAP_SECONDS = 4.0
+
+# When Amazon shows its check, a normal Chrome window opens on that page
+# so YOU can solve it. The audit waits this long, then continues.
+SOLVE_WAIT_SECONDS = 180
+
+SOLVE_NOTICE = ("⏸️ Amazon showed a security check. Solve it in the Chrome window "
+                "that opened; the audit continues by itself.")
 
 
 class Batch:
@@ -61,6 +78,7 @@ class Batch:
         self.cancelled = False
         self.started = time.perf_counter()
         self.ended = None
+        self.notice = ""                         # message for the website
         self.done = threading.Event()
         self._lock = threading.Lock()
 
@@ -105,8 +123,8 @@ class Batch:
 
         while not self.done.wait(poll):
             state = self.progress()
-            if progress_callback and state != last:
-                last = state
+            if progress_callback and (state, self.notice) != last:
+                last = (state, self.notice)
                 progress_callback(*state)
 
         if progress_callback:
@@ -144,6 +162,8 @@ class AuditEngine:
         self._holding_profile = False
         self._last_work = time.monotonic()
         self._stopping = False
+        self._last_open = 0.0
+        self._slow = False                       # after a security check
         self._pool = ThreadPoolExecutor(max_workers=ANALYSIS_WORKERS,
                                         thread_name_prefix="audit-analysis")
         self._thread = threading.Thread(target=self._run, name="audit-chrome", daemon=True)
@@ -190,6 +210,9 @@ class AuditEngine:
 
         if not active:
             return "Idle" + (" (Chrome open)" if self._browser else "")
+
+        if any(b.notice for b in active):
+            return "Waiting for you to solve Amazon's security check in Chrome"
 
         left = sum(len(b.items) - b.finished for b in active)
 
@@ -294,20 +317,39 @@ class AuditEngine:
                 batch._set(index, failed_result(item, "Browser could not start: " + str(error)))
                 continue
 
+            self._wait_for_pace()
+
             if batch.pages_read == 0:
                 # A new audit may set the postcode again if Amazon lost it.
                 self._browser.auto_set_tried = False
                 self._browser.prompted = False
 
+            if self._slow:
+                upcoming = []                   # no pages ahead after a check
+
             self._browser.upcoming = upcoming
             self._browser.next_url = upcoming[0] if upcoming else None
 
-            try:
-                result = read_product_page(self._browser, item["url"], batch.audit_type,
-                                           batch.check_design)
-            except Exception as error:
-                result = failed_result(item, "Unexpected error: " + str(error))
-                self._close_browser()           # a clean Chrome for the next product
+            result = self._read(batch, item)
+
+            if result.get("overall_status") == BLOCKED_STATUS:
+
+                # Slow down from now on, and let the user solve the check.
+                self._slow = True
+
+                if self._let_user_solve(batch, item["url"]):
+                    self._wait_for_pace()
+                    result = self._read(batch, item)
+
+                if result.get("overall_status") == BLOCKED_STATUS:
+                    result.setdefault("errors", []).append(
+                        "Amazon's security check was not solved, so the rest were not checked."
+                    )
+                    batch.pages_read += 1
+                    batch._set(index, analyse_product(result))
+                    batch.stop("Amazon showed a security check. Run the audit again "
+                               "after solving it.", BLOCKED_STATUS)
+                    continue
 
             result["asin"] = item.get("asin") or result.get("asin", "")
             batch.pages_read += 1
@@ -323,6 +365,88 @@ class AuditEngine:
             self._pool.submit(self._analyse, batch, index, item, result)
 
         self._close_browser()
+
+    def _read(self, batch, item):
+        """Read one product page in Chrome (the browser phase)."""
+
+        self._last_open = time.monotonic()
+
+        try:
+            return read_product_page(self._browser, item["url"], batch.audit_type,
+                                     batch.check_design)
+        except Exception as error:
+            self._close_browser()               # a clean Chrome for the next product
+            try:
+                self._open_browser()
+            except Exception:
+                pass
+            return failed_result(item, "Unexpected error: " + str(error))
+
+    def _wait_for_pace(self):
+        """Keep a short gap between product pages (fewer security checks)."""
+
+        gap = SLOW_GAP_SECONDS if self._slow else PAGE_GAP_SECONDS
+        wait = self._last_open + gap - time.monotonic()
+
+        if wait > 0:
+            time.sleep(wait)
+
+    def _let_user_solve(self, batch, url):
+        """
+        Amazon showed its security check. Open a normal Chrome window on
+        that page so the user solves it (the bot never does), then wait.
+        Returns True when the product page is back.
+        """
+
+        batch.notice = SOLVE_NOTICE
+        solved = False
+
+        # Close the background Chrome but keep the profile for ourselves.
+        if self._browser is not None:
+            try:
+                self._browser.close()
+            except Exception:
+                pass
+            self._browser = None
+
+        window = None
+
+        try:
+            window = AmazonBrowser(visible=True)
+            window.start()
+            page = window.page
+            page.goto(url, wait_until="domcontentloaded", timeout=60000)
+
+            deadline = time.monotonic() + SOLVE_WAIT_SECONDS
+
+            while time.monotonic() < deadline and not self._stopping:
+                try:
+                    if (not is_security_challenge(page)
+                            and page.locator("#productTitle").count() > 0):
+                        solved = True
+                        break
+                except Exception:
+                    pass
+                page.wait_for_timeout(2000)
+
+        except Exception:
+            solved = False
+
+        finally:
+            if window is not None:
+                try:
+                    window.close()
+                except Exception:
+                    pass
+            batch.notice = ""
+
+        # Back to the background Chrome (Amazon remembers the solved check).
+        try:
+            self._open_browser()
+        except Exception:
+            pass
+
+        return solved
 
     def _analyse(self, batch, index, item, result):
 

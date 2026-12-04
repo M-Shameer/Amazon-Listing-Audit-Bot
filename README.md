@@ -54,7 +54,10 @@ that is wrong, plus an Excel report.
   browser tab. Several parents can be audited at once; their products take turns.
 - Chrome only **reads pages**; downloads, design checks, OCR, spelling and the specification
   check run in a background pool while Chrome already reads the next product.
-- The **next three products load ahead** in background tabs; adverts and trackers are not loaded.
+- The **next two products load ahead** in background tabs; adverts and trackers are not loaded.
+- **Polite pace**: a short gap between product pages so Amazon does not show its security
+  check. If it does, the bot never tries to get past it: a Chrome window opens so the user
+  solves it, then the audit continues more slowly.
 - Images and the text read from them are **cached**: listings of one parent share A+ and
   images, so each is downloaded and read once (OCR results are also kept on disk).
 - OCR uses only half the processor cores and one image at a time, so the laptop stays usable.
@@ -124,7 +127,7 @@ The bot picks the most specific row that matches what the product page shows.
 python -m unittest discover -s tests -t . -v
 ```
 
-194 unit tests cover the checks, the issue report, history and rechecks, variation matching,
+196 unit tests cover the checks, the issue report, history and rechecks, variation matching,
 OCR checks (with a fake OCR engine) and the browser session logic (with fake pages) — no
 internet needed.
 
