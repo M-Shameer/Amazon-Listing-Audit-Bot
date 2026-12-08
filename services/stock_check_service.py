@@ -249,6 +249,9 @@ def stock_state(buy_box):
 
     availability = str(buy_box.get("availability", "")).lower()
 
+    if buy_box.get("price_suppressed"):
+        return "IN STOCK"          # in stock, but Amazon hides Add to Basket (price)
+
     if any(word in availability for word in ("currently unavailable", "out of stock",
                                              "temporarily out of stock", "no longer available")):
         return "OUT OF STOCK"
@@ -464,8 +467,11 @@ def issues_for_sku(sku, results):
         verdict = buy_box.get("featured_offer_verdict")
 
         if verdict == VERDICT_NONE:
-            rows.append(_issue(name, asin, colour, variation, ISSUE_NO_BUY_BOX,
-                               "Only 'See All Buying Options' is shown (no Add to Basket)."))
+            detail = "Only 'See All Buying Options' is shown (no Add to Basket)."
+            if buy_box.get("price_suppressed"):
+                detail = ("Amazon shows 'Price higher than typical' and hides Add to Basket "
+                          "(check the price).")
+            rows.append(_issue(name, asin, colour, variation, ISSUE_NO_BUY_BOX, detail))
         elif verdict == VERDICT_LOST:
             rows.append(_issue(name, asin, colour, variation, ISSUE_BUY_BOX_LOST,
                                "Held by " + (buy_box.get("seller") or "another seller") + "."))
@@ -529,7 +535,7 @@ def run_stock_check(skus, progress_callback=None):
 
     # 1. One page per SKU: the listing link (it lists the whole family).
     first = engine.submit([{"url": s["url"], "asin": _asin_of_url(s["url"])} for s in skus],
-                          "Stock Check", reader=read_stock_page)
+                          "Stock Check", reader=read_stock_page, quick=True)
 
     first_results = first.wait(lambda read, done, total: report(done, total, "Reading the families"))
 
@@ -563,7 +569,7 @@ def run_stock_check(skus, progress_callback=None):
         if not items:
             break
 
-        batch = engine.submit(items, "Stock Check", reader=read_stock_page)
+        batch = engine.submit(items, "Stock Check", reader=read_stock_page, quick=True)
 
         label = "Checking every listing" if round_number == 1 else "Checking listings found on sibling pages"
         results = batch.wait(lambda read, done, total: report(done, total, label))

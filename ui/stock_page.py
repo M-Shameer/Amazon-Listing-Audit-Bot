@@ -111,7 +111,7 @@ def render_stock_page():
 
     if chosen:
         st.caption(f"{len(chosen)} SKU(s), about {expected} listing(s): roughly "
-                   f"{max(1, round(expected * 3 / 60))} minute(s). You can leave it running.")
+                   f"{max(1, round(expected * 1.5 / 60))} minute(s). You can leave it running.")
 
     if st.button("▶️ Run Stock & Buy Box Check", type="primary", disabled=not chosen,
                  use_container_width=True):

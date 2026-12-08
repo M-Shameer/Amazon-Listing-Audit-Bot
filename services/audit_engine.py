@@ -50,6 +50,11 @@ BLOCKED_STATUS = "BLOCKED BY AMAZON"
 PAGE_GAP_SECONDS = 1.5
 SLOW_GAP_SECONDS = 4.0
 
+# The Stock & Buy Box check reads very little per page, so it may go a
+# little faster (it still slows down after a security check).
+QUICK_GAP_SECONDS = 1.0
+QUICK_PREFETCH = 3
+
 # When Amazon shows its check, a normal Chrome window opens on that page
 # so YOU can solve it. The audit waits this long, then continues.
 SOLVE_WAIT_SECONDS = 180
@@ -63,10 +68,13 @@ class Batch:
 
     _ids = itertools.count(1)
 
-    def __init__(self, items, audit_type, spec, check_design, check_text, reader=None):
+    def __init__(self, items, audit_type, spec, check_design, check_text, reader=None,
+                 quick=False):
         self.id = next(self._ids)
         # reader(browser, url) -> result. None = the full listing audit.
         self.reader = reader
+        # quick: shorter gap and more pages loaded ahead (light checks only).
+        self.quick = quick
         self.items = list(items)
         self.audit_type = audit_type
         self.spec = spec
@@ -174,14 +182,14 @@ class AuditEngine:
     # ---------- public ----------
 
     def submit(self, items, audit_type="Full Listing Audit", spec=None,
-               check_design=False, check_text=False, reader=None):
+               check_design=False, check_text=False, reader=None, quick=False):
         """
         Queue an audit. Returns a Batch; call batch.wait() for the results.
         reader: a lighter page reader (e.g. the Stock & Buy Box check);
         its results need no analysis step.
         """
 
-        batch = Batch(items, audit_type, spec, check_design, check_text, reader)
+        batch = Batch(items, audit_type, spec, check_design, check_text, reader, quick)
 
         if not batch.items:
             batch.ended = time.perf_counter()
@@ -306,7 +314,7 @@ class AuditEngine:
                     self._lock.wait(timeout=2)
                     idle = time.monotonic() - self._last_work > IDLE_CLOSE_SECONDS
                 else:
-                    upcoming = self._upcoming(PREFETCH_AHEAD)
+                    upcoming = self._upcoming(QUICK_PREFETCH if job[0].quick else PREFETCH_AHEAD)
 
             if job is None:
                 if idle and self._browser is not None:
@@ -323,7 +331,7 @@ class AuditEngine:
                 batch._set(index, failed_result(item, "Browser could not start: " + str(error)))
                 continue
 
-            self._wait_for_pace()
+            self._wait_for_pace(batch)
 
             if batch.pages_read == 0:
                 # A new audit may set the postcode again if Amazon lost it.
@@ -333,6 +341,7 @@ class AuditEngine:
             if self._slow:
                 upcoming = []                   # no pages ahead after a check
 
+            self._browser.prefetch_ahead = len(upcoming) if upcoming else PREFETCH_AHEAD
             self._browser.upcoming = upcoming
             self._browser.next_url = upcoming[0] if upcoming else None
 
@@ -344,7 +353,7 @@ class AuditEngine:
                 self._slow = True
 
                 if self._let_user_solve(batch, item["url"]):
-                    self._wait_for_pace()
+                    self._wait_for_pace(batch)
                     result = self._read(batch, item)
 
                 if result.get("overall_status") == BLOCKED_STATUS:
@@ -392,10 +401,15 @@ class AuditEngine:
                 pass
             return failed_result(item, "Unexpected error: " + str(error))
 
-    def _wait_for_pace(self):
+    def _wait_for_pace(self, batch=None):
         """Keep a short gap between product pages (fewer security checks)."""
 
-        gap = SLOW_GAP_SECONDS if self._slow else PAGE_GAP_SECONDS
+        if self._slow:
+            gap = SLOW_GAP_SECONDS
+        elif batch is not None and batch.quick:
+            gap = min(QUICK_GAP_SECONDS, PAGE_GAP_SECONDS)
+        else:
+            gap = PAGE_GAP_SECONDS
         wait = self._last_open + gap - time.monotonic()
 
         if wait > 0:

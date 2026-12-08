@@ -219,7 +219,7 @@ with st.sidebar:
     except Exception:
         pass
 
-    st.caption("Development Version 0.23 · Local Application")
+    st.caption("Development Version 0.24 · Local Application")
 
 
 # =========================================

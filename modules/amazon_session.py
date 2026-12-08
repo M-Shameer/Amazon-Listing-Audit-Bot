@@ -328,6 +328,9 @@ class AmazonBrowser:
 
         self.headless = not visible
 
+        # Pages loaded ahead (the engine sets 3 for the quick stock check).
+        self.prefetch_ahead = PREFETCH_AHEAD
+
         self.postcode = settings.get("delivery_postcode", "")
 
         if not self.postcode:
@@ -580,13 +583,13 @@ class AmazonBrowser:
         # load while this one is being read.
         upcoming = list(self.upcoming) or ([self.next_url] if self.next_url else [])
 
-        for url in upcoming[:PREFETCH_AHEAD]:
+        for url in upcoming[:getattr(self, "prefetch_ahead", PREFETCH_AHEAD)]:
             if url and url != product_url:
                 self.prefetch(url)
 
         # Tabs loaded for products that are no longer coming (another
         # audit finished or stopped) are closed so they don't pile up.
-        wanted = set(upcoming[:PREFETCH_AHEAD])
+        wanted = set(upcoming[:getattr(self, "prefetch_ahead", PREFETCH_AHEAD)])
         for url in [url for url in self.prefetched if url not in wanted]:
             tab, _ = self.prefetched.pop(url)
             try:

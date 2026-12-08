@@ -164,3 +164,47 @@ class RunTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PriceSuppressedTests(unittest.TestCase):
+    """Amazon's 'Price higher than typical': in stock, but no Buy Box."""
+
+    FACTS = {
+        "purchase_area": ["Price higher than typical Learn more Add to List", "#desktop_buybox"],
+        "price": ["", ""], "availability": ["", ""], "delivery": ["", ""],
+        "other_offers": ["", ""], "seller": ["", ""], "dispatches_from": ["", ""],
+        "add_to_basket": "", "buy_now": "", "see_all_buying_options": "",
+        "suppressed_text": "Price higher than typical Amazon strives to offer customers high "
+                           "quality pricing. We have recently seen better prices on Amazon",
+    }
+
+    class FakePage:
+        def __init__(self, facts):
+            self.facts = facts
+
+        def evaluate(self, script, arg=None):
+            return self.facts
+
+    def read(self, facts):
+        from modules.buybox_audit import read_buy_box_from_page
+        return read_buy_box_from_page(self.FakePage(facts), {"verified": True}, "Me")
+
+    def test_reported_as_no_buy_box_not_out_of_stock(self):
+        buy_box = self.read(self.FACTS)
+        self.assertEqual(buy_box["featured_offer_verdict"], "NO FEATURED OFFER")
+        self.assertIn("PRICE HIGHER THAN TYPICAL", buy_box["buy_box_status"])
+        self.assertEqual(stock.stock_state(buy_box), "IN STOCK")
+
+    def test_issue_row_says_price(self):
+        results = [page(asin) for asin in ALL]
+        results[0]["buy_box"] = self.read(self.FACTS)
+        rows = issues_for_sku(SKU, results)
+        self.assertEqual([(r["ASIN"], r["Issue"]) for r in rows], [(ALL[0], ISSUE_NO_BUY_BOX)])
+        self.assertIn("Price higher than typical", rows[0]["Details"])
+
+    def test_normal_buy_box_read_in_one_call(self):
+        facts = dict(self.FACTS, purchase_area=["£24.99 In stock Add to Basket", "#desktop_buybox"],
+                     add_to_basket="#add-to-cart-button", seller=["Me", "#sellerProfileTriggerId"],
+                     price=["£24.99", ".a-price .a-offscreen"], suppressed_text="In stock")
+        buy_box = self.read(facts)
+        self.assertEqual(buy_box["featured_offer_verdict"], "HELD BY YOUR SELLER")

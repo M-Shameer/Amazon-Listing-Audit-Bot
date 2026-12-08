@@ -93,6 +93,80 @@ OTHER_OFFERS_SELECTORS = [
 ]
 
 
+# Amazon hides Add to Basket when it thinks the price is too high:
+# "Price higher than typical ... Amazon strives to offer customers high
+# quality pricing". The listing is in stock, but has NO Buy Box.
+PRICE_SUPPRESSED_PATTERNS = [
+    "price higher than typical",
+    "amazon strives to offer customers high quality pricing",
+    "we have recently seen better prices on amazon",
+]
+
+
+def is_price_suppressed(text):
+    text = str(text or "").lower()
+    return any(pattern in text for pattern in PRICE_SUPPRESSED_PATTERNS)
+
+
+# Reads every purchase-area fact in ONE call (instead of 30-50 separate
+# calls), so the Buy Box is read in a fraction of a second.
+FAST_READ_JS = r"""
+(lists) => {
+    const visible = (el) => !!(el && (el.offsetWidth || el.offsetHeight || el.getClientRects().length))
+                         && getComputedStyle(el).visibility !== 'hidden';
+    const clean = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+    const firstText = (selectors) => {
+        for (const sel of selectors) {
+            let nodes = [];
+            try { nodes = Array.from(document.querySelectorAll(sel)).slice(0, 5); } catch (e) { continue; }
+            for (const el of nodes) {
+                if (!visible(el)) continue;
+                const t = clean(el.innerText || el.textContent);
+                if (t) return [t, sel];
+            }
+        }
+        return ['', ''];
+    };
+    const firstVisible = (selectors) => {
+        for (const sel of selectors) {
+            let nodes = [];
+            try { nodes = Array.from(document.querySelectorAll(sel)).slice(0, 5); } catch (e) { continue; }
+            if (nodes.some(visible)) return sel;
+        }
+        return '';
+    };
+    const out = {};
+    for (const [key, selectors] of Object.entries(lists.text)) out[key] = firstText(selectors);
+    for (const [key, selectors] of Object.entries(lists.visible)) out[key] = firstVisible(selectors);
+    const area = document.querySelector('#desktop_buybox, #buybox, #rightCol, #centerCol');
+    out.suppressed_text = clean(area ? area.textContent : '').slice(0, 4000);
+    return out;
+}
+"""
+
+_FAST_LISTS = {
+    "text": {
+        "purchase_area": BUY_BOX_CONTAINERS,
+        "price": PRICE_SELECTORS,
+        "availability": AVAILABILITY_SELECTORS,
+        "delivery": DELIVERY_SELECTORS,
+        "other_offers": OTHER_OFFERS_SELECTORS,
+        "seller": SELLER_SELECTORS,
+        "dispatches_from": DISPATCH_SELECTORS,
+    },
+    "visible": {
+        "add_to_basket": ADD_TO_BASKET_SELECTORS,
+        "buy_now": BUY_NOW_SELECTORS,
+        "see_all_buying_options": SEE_ALL_OPTIONS_SELECTORS,
+    },
+}
+
+
+def _read_facts_fast(page):
+    """{name: (text, selector)} / {name: selector} for the purchase area, one call."""
+    return page.evaluate(FAST_READ_JS, _FAST_LISTS)
+
+
 # =========================================
 # SHORT VERDICTS (one word or phrase for tables)
 # =========================================
@@ -360,6 +434,14 @@ def classify_featured_offer(report, expected_seller=""):
     # D. No purchase buttons: work out why, if the page says so.
     if not has_buttons:
 
+        if report.get("price_suppressed") or is_price_suppressed(report.get("purchase_area_evidence")):
+            return answer(
+                "NO BUY BOX - PRICE HIGHER THAN TYPICAL",
+                "NO FEATURED OFFER - Amazon shows 'Price higher than typical' and hides "
+                "Add to Basket (Buy Box suppressed because of the price)",
+                VERDICT_NONE
+            )
+
         if report.get("see_all_buying_options_visible"):
             return answer(
                 "NO BUY BOX - ONLY 'SEE ALL BUYING OPTIONS' SHOWN",
@@ -446,6 +528,7 @@ def read_buy_box_from_page(page, location_report, expected_seller=""):
         "add_to_basket_visible": False,
         "buy_now_visible": False,
         "see_all_buying_options_visible": False,
+        "price_suppressed": False,
         "price": "",
         "currency": "",
         "seller": "",
@@ -465,6 +548,16 @@ def read_buy_box_from_page(page, location_report, expected_seller=""):
     if location_report.get("verified") and not location_report.get("security_challenge"):
 
         evidence = report["evidence_selectors"]
+
+        try:
+            fast = _read_facts_fast(page)
+        except Exception:
+            fast = None          # the slower, step-by-step reading below
+
+        if fast is not None:
+            _apply_fast_facts(report, fast)
+            report.update(classify_featured_offer(report, expected_seller))
+            return report
 
         purchase_text, evidence["purchase_area"] = first_visible_text(
             page, BUY_BOX_CONTAINERS
@@ -528,6 +621,50 @@ def read_buy_box_from_page(page, location_report, expected_seller=""):
     report.update(classify_featured_offer(report, expected_seller))
 
     return report
+
+
+def _apply_fast_facts(report, fast):
+    """Fill the report from _read_facts_fast() (same rules as the slow path)."""
+
+    evidence = report["evidence_selectors"]
+
+    def text(key):
+        value, selector = fast.get(key) or ("", "")
+        evidence[key] = selector
+        return clean_text(value)
+
+    purchase_text = text("purchase_area")
+    report["purchase_area_found"] = bool(purchase_text)
+    report["purchase_area_evidence"] = purchase_text[:600]
+
+    for key in ("add_to_basket", "buy_now", "see_all_buying_options"):
+        evidence[key] = fast.get(key) or ""
+        report[key + "_visible"] = bool(evidence[key])
+
+    report["price"] = text("price")
+    report["currency"] = detect_currency(report["price"])
+    report["availability"] = text("availability")
+    report["delivery_text"] = text("delivery")
+    report["other_offers_text"] = text("other_offers")
+    report["price_suppressed"] = is_price_suppressed(fast.get("suppressed_text"))
+
+    parsed = parse_seller_and_dispatch(purchase_text)
+
+    seller_text = text("seller")
+    if seller_text:
+        report["seller"] = seller_text
+    elif parsed["seller"]:
+        report["seller"] = parsed["seller"]
+        evidence["seller"] = "purchase area text"
+
+    dispatch_text = text("dispatches_from")
+    if dispatch_text:
+        report["dispatches_from"] = dispatch_text
+        report["dispatch_wording"] = parsed["dispatch_wording"] or "Dispatches from"
+    elif parsed["dispatches_from"]:
+        report["dispatches_from"] = parsed["dispatches_from"]
+        report["dispatch_wording"] = parsed["dispatch_wording"]
+        evidence["dispatches_from"] = "purchase area text"
 
 
 def audit_buy_box(product_url, expected_seller=None):

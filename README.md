@@ -38,7 +38,8 @@ that is wrong, plus an Excel report.
 A quick check, separate from the full audit. Upload a list of parent SKUs (number of
 variations, number of colours, one listing link each). The bot reads each family's
 variation table, opens every child listing once and reports **only problems**:
-detail page not showing, out of stock, *stand-alone* listings (Amazon's glitch where
+detail page not showing, out of stock, *stand-alone* listings, Buy Box hidden by Amazon's
+"Price higher than typical" (Amazon's glitch where
 in-stock siblings show dotted on a listing's page), Buy Box missing or held by another
 seller, and colour / variation counts that differ from the list. Check all SKUs or
 only the ones you pick.
@@ -137,7 +138,7 @@ The bot picks the most specific row that matches what the product page shows.
 python -m unittest discover -s tests -t . -v
 ```
 
-207 unit tests cover the checks, the issue report, history and rechecks, variation matching,
+210 unit tests cover the checks, the issue report, history and rechecks, variation matching,
 OCR checks (with a fake OCR engine) and the browser session logic (with fake pages) — no
 internet needed.
 
