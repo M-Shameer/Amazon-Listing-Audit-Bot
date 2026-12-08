@@ -51,6 +51,7 @@ from reports.history_excel import build_run_workbook
 from ui.theme import apply_theme, render_header, badge, render_feature_grid
 from ui.content_page import show_content_check
 from ui.results_page import show_batch_results
+from ui.stock_page import render_stock_page
 from ui.image_text_page import show_image_text, show_visual_check
 from ui.spec_page import (
     render_spec_templates_page,
@@ -78,6 +79,7 @@ PAGE_DASHBOARD = "Dashboard"
 PAGE_NEW_AUDIT = "New Audit"
 PAGE_SPECS = "Specification Templates"
 PAGE_VARIATIONS = "Variation Matrix"
+PAGE_STOCK = "Stock & Buy Box"
 PAGE_HISTORY = "Audit History"
 PAGE_CORRECTIONS = "Correction Tracker"
 PAGE_DELIVERY = "Delivery Location"
@@ -180,6 +182,7 @@ with st.sidebar:
             PAGE_NEW_AUDIT,
             PAGE_SPECS,
             PAGE_VARIATIONS,
+            PAGE_STOCK,
             PAGE_HISTORY,
             PAGE_CORRECTIONS,
             PAGE_DELIVERY,
@@ -216,7 +219,7 @@ with st.sidebar:
     except Exception:
         pass
 
-    st.caption("Development Version 0.22 · Local Application")
+    st.caption("Development Version 0.23 · Local Application")
 
 
 # =========================================
@@ -892,6 +895,20 @@ elif selected_page == PAGE_VARIATIONS:
 # =========================================
 # AUDIT HISTORY (saved runs, reopen, recheck)
 # =========================================
+
+elif selected_page == PAGE_STOCK:
+
+    render_header(
+        "Stock & Buy Box Check",
+        "A quick check of every listing of your parent SKUs: detail page showing, in stock, "
+        "not stand-alone, Buy Box present. Only problems are shown."
+    )
+
+    if not saved_postcode:
+        st.warning("Save a delivery postcode first (Delivery Location page).")
+    else:
+        render_stock_page()
+
 
 elif selected_page == PAGE_HISTORY:
 

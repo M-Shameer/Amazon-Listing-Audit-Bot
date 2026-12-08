@@ -154,13 +154,29 @@ def build_rows_from_display(display_data, dimensions):
             # No dimension names on the page: assume colour, then size.
             labels = {"color_name": values[0], "size_name": values[1]}
 
-        rows.append({
-            "asin": asin,
-            "colour": labels.get("color_name") or labels.get("colour_name", ""),
-            "size": labels.get("size_name", "")
-        })
+        rows.append(_row(asin, labels))
 
     return rows
+
+
+COLOUR_KEYS = ("color_name", "colour_name")
+
+
+def _row(asin, labels):
+    """
+    One family member. "variation" joins every non-colour option
+    (size, pack, pieces, style...), e.g. "King 4 Pieces".
+    """
+
+    other = [str(value) for key, value in labels.items()
+             if key not in COLOUR_KEYS and value]
+
+    return {
+        "asin": asin,
+        "colour": labels.get("color_name") or labels.get("colour_name", ""),
+        "size": labels.get("size_name", "") or " ".join(other),
+        "variation": " ".join(other),
+    }
 
 
 def build_rows_from_index(dimensions, variation_values, index_map):
@@ -196,11 +212,7 @@ def build_rows_from_index(dimensions, variation_values, index_map):
             except (KeyError, IndexError, ValueError, TypeError):
                 labels[name] = ""
 
-        rows.append({
-            "asin": asin,
-            "colour": labels.get("color_name") or labels.get("colour_name", ""),
-            "size": labels.get("size_name", "")
-        })
+        rows.append(_row(asin, labels))
 
     return rows
 

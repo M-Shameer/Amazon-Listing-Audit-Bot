@@ -63,8 +63,10 @@ class Batch:
 
     _ids = itertools.count(1)
 
-    def __init__(self, items, audit_type, spec, check_design, check_text):
+    def __init__(self, items, audit_type, spec, check_design, check_text, reader=None):
         self.id = next(self._ids)
+        # reader(browser, url) -> result. None = the full listing audit.
+        self.reader = reader
         self.items = list(items)
         self.audit_type = audit_type
         self.spec = spec
@@ -172,10 +174,14 @@ class AuditEngine:
     # ---------- public ----------
 
     def submit(self, items, audit_type="Full Listing Audit", spec=None,
-               check_design=False, check_text=False):
-        """Queue an audit. Returns a Batch; call batch.wait() for the results."""
+               check_design=False, check_text=False, reader=None):
+        """
+        Queue an audit. Returns a Batch; call batch.wait() for the results.
+        reader: a lighter page reader (e.g. the Stock & Buy Box check);
+        its results need no analysis step.
+        """
 
-        batch = Batch(items, audit_type, spec, check_design, check_text)
+        batch = Batch(items, audit_type, spec, check_design, check_text, reader)
 
         if not batch.items:
             batch.ended = time.perf_counter()
@@ -372,6 +378,10 @@ class AuditEngine:
         self._last_open = time.monotonic()
 
         try:
+            if batch.reader is not None:
+                result = batch.reader(self._browser, item["url"])
+                result["_done"] = True
+                return result
             return read_product_page(self._browser, item["url"], batch.audit_type,
                                      batch.check_design)
         except Exception as error:
