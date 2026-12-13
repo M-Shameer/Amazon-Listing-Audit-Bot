@@ -38,11 +38,16 @@ that is wrong, plus an Excel report.
 A quick check, separate from the full audit. Upload a list of parent SKUs (number of
 variations, number of colours, one listing link each). The bot reads each family's
 variation table, opens every child listing once and reports **only problems**:
-detail page not showing, out of stock, *stand-alone* listings, Buy Box hidden by Amazon's
-"Price higher than typical" (Amazon's glitch where
-in-stock siblings show dotted on a listing's page), Buy Box missing or held by another
-seller, and colour / variation counts that differ from the list. Check all SKUs or
-only the ones you pick.
+detail page not showing, out of stock, *stand-alone* listings (Amazon's glitch where
+in-stock siblings show dotted on a listing's page), Buy Box missing (including Amazon's
+"Price higher than typical") or held by another seller, and colour / variation counts that
+differ from the list. Check all SKUs or
+only the ones you pick. Filter buttons show "Missing" and "Buy Box missing" first.
+
+**Saved Listings**: one list of parent listings (name + link + counts), uploaded once or
+edited in the app, shared by the Stock & Buy Box page and the Variation Matrix (choose a
+listing by name instead of pasting its link). **Specification sets can be edited in the app**
+(change cells, add or delete rows and columns) and downloaded as Excel.
 
 ## Workflow features
 
@@ -66,9 +71,10 @@ only the ones you pick.
 - Chrome only **reads pages**; downloads, design checks, OCR, spelling and the specification
   check run in a background pool while Chrome already reads the next product.
 - The **next two products load ahead** in background tabs; adverts and trackers are not loaded.
-- **Polite pace**: a short gap between product pages so Amazon does not show its security
-  check. If it does, the bot never tries to get past it: a Chrome window opens so the user
-  solves it, then the audit continues more slowly.
+- **Self-adjusting polite pace**: 1.5 s between product pages normally; after an Amazon
+  security check it slows down (2.5 s, then 4 s) for the rest of the day and speeds up again
+  after 50 clean pages. The bot never tries to get past a check: a Chrome window opens so the
+  user solves it, then the audit continues.
 - Images and the text read from them are **cached**: listings of one parent share A+ and
   images, so each is downloaded and read once (OCR results are also kept on disk).
 - OCR uses only half the processor cores and one image at a time, so the laptop stays usable.
@@ -138,7 +144,7 @@ The bot picks the most specific row that matches what the product page shows.
 python -m unittest discover -s tests -t . -v
 ```
 
-210 unit tests cover the checks, the issue report, history and rechecks, variation matching,
+217 unit tests cover the checks, the issue report, history and rechecks, variation matching,
 OCR checks (with a fake OCR engine) and the browser session logic (with fake pages) — no
 internet needed.
 

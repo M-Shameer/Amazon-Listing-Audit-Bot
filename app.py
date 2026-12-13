@@ -52,6 +52,7 @@ from ui.theme import apply_theme, render_header, badge, render_feature_grid
 from ui.content_page import show_content_check
 from ui.results_page import show_batch_results
 from ui.stock_page import render_stock_page
+from ui.saved_listings import choose_listing, render_saved_listings_manager
 from ui.image_text_page import show_image_text, show_visual_check
 from ui.spec_page import (
     render_spec_templates_page,
@@ -219,7 +220,7 @@ with st.sidebar:
     except Exception:
         pass
 
-    st.caption("Development Version 0.24 · Local Application")
+    st.caption("Development Version 0.25 · Local Application")
 
 
 # =========================================
@@ -601,18 +602,18 @@ elif selected_page == PAGE_VARIATIONS:
     if not saved_postcode:
         st.warning("Save a delivery postcode first.")
 
-    with st.form("variation_form"):
+    # Choose a saved listing by name (or add a new one); no pasting each time.
+    listing_name, parent_url = choose_listing("matrix", "Listing (from your Saved Listings)")
 
-        parent_url = st.text_input(
-            "Product link (any ASIN from the same product family)",
-            placeholder="https://www.amazon.co.uk/dp/B0AAAAAA01"
-        )
+    with st.expander("Manage Saved Listings (same list as the Stock & Buy Box page)"):
+        render_saved_listings_manager("matrix_lists")
 
-        load_clicked = st.form_submit_button(
-            "Load Colour and Size Matrix",
-            disabled=not bool(saved_postcode),
-            width="stretch"
-        )
+    load_clicked = st.button(
+        "Load Colour and Size Matrix",
+        disabled=not (saved_postcode and parent_url),
+        width="stretch",
+        type="primary",
+    )
 
     if load_clicked:
 
