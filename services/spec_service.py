@@ -205,6 +205,9 @@ def cell_text(value):
     if value is None:
         return ""
 
+    if isinstance(value, float) and value != value:     # empty cell (NaN) from the app's table
+        return ""
+
     if isinstance(value, float) and value.is_integer():
         value = int(value)
 
@@ -555,3 +558,111 @@ def delete_spec_set(set_id):
 
     finally:
         connection.close()
+
+
+# =========================================
+# 4. EDITING A SAVED SET IN THE APP (version 0.25)
+# =========================================
+
+def table_to_data(table, extra_fields=()):
+    """
+    The edited table (one dict per row, as shown in the app) back into
+    {"fields", "rows"}. Rows without a Product Type or Size are left out.
+    Returns (data, problems).
+    """
+
+    fields, problems, rows, seen = [], [], [], set()
+
+    for row in table:
+        for column in row:
+            if column not in (TYPE_COLUMN, SIZE_COLUMN) and column not in fields:
+                fields.append(column)
+
+    for field in extra_fields:
+        field = " ".join(str(field or "").split())
+        if field and field not in fields and field not in (TYPE_COLUMN, SIZE_COLUMN):
+            fields.append(field)
+
+    for number, row in enumerate(table, start=1):
+
+        product_type = cell_text(row.get(TYPE_COLUMN))
+        size = cell_text(row.get(SIZE_COLUMN))
+        values = {field: cell_text(row.get(field)) for field in fields}
+
+        if not product_type and not size and not any(values.values()):
+            continue
+
+        if not product_type or not size:
+            problems.append(f"Row {number}: needs a {TYPE_COLUMN} and a {SIZE_COLUMN}; left out.")
+            continue
+
+        key = (product_type.lower(), size.lower())
+        if key in seen:
+            problems.append(f"Row {number}: {product_type} / {size} appears twice; the first is kept.")
+            continue
+
+        seen.add(key)
+        rows.append({"product_type": product_type, "size": size, "values": values})
+
+    return {"fields": fields, "rows": rows}, problems
+
+
+def update_spec_set(set_id, table, extra_fields=()):
+    """Save the edited table over the saved set. Returns the problems found."""
+
+    data, problems = table_to_data(table, extra_fields)
+
+    if not data["rows"]:
+        raise ValueError("Nothing to save: the table has no rows with a Product Type and Size.")
+
+    connection = get_connection()
+
+    try:
+        _ensure_table(connection)
+        connection.execute(
+            "UPDATE spec_sets SET data_json = ?, uploaded_at = ?, file_name = ? WHERE set_id = ?",
+            (
+                json.dumps(data, ensure_ascii=False),
+                datetime.now().astimezone().isoformat(timespec="seconds"),
+                "edited in the app",
+                set_id,
+            )
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    return problems
+
+
+def spec_set_workbook(spec_set):
+    """A saved set as an Excel file (same layout as the template), as bytes."""
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+
+    data = spec_set["data"]
+    book = Workbook()
+    sheet = book.active
+    sheet.title = (spec_set.get("name") or "Specification")[:31]
+
+    header = [TYPE_COLUMN, SIZE_COLUMN] + list(data.get("fields") or [])
+    sheet.append(header)
+
+    for cell in sheet[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="0F5F63")
+
+    for row in data.get("rows") or []:
+        sheet.append([row["product_type"], row["size"]]
+                     + [row["values"].get(field, "") for field in header[2:]])
+
+    for column in sheet.columns:
+        width = max(len(str(cell.value or "")) for cell in column)
+        sheet.column_dimensions[column[0].column_letter].width = min(max(12, width + 2), 60)
+
+    sheet.freeze_panes = "C2"
+
+    buffer = BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()

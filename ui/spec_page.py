@@ -22,6 +22,10 @@ from services.spec_service import (
     product_types,
     rows_as_table,
     build_spec_for_audit,
+    update_spec_set,
+    spec_set_workbook,
+    TYPE_COLUMN,
+    SIZE_COLUMN,
 )
 
 from modules.spec_checker import (
@@ -132,13 +136,52 @@ def render_spec_templates_page():
 
     choices = {f"{item['name']} (uploaded {item['uploaded_at']})": item["set_id"] for item in sets}
 
-    chosen_label = st.selectbox("View a saved set", list(choices.keys()), key="spec_view")
+    chosen_label = st.selectbox("View or edit a saved set", list(choices.keys()), key="spec_view")
 
     spec_set = get_spec_set(choices[chosen_label])
 
     if spec_set:
 
-        st.dataframe(rows_as_table(spec_set["data"]), width="stretch", hide_index=True)
+        set_id = spec_set["set_id"]
+
+        st.caption("✏️ Click any cell to correct it (e.g. a wrong Number of Items). Use the + row "
+                   "at the bottom to add a size, or select rows and press Delete to remove them. "
+                   "Then click Save changes.")
+
+        table = rows_as_table(spec_set["data"])
+        columns = [TYPE_COLUMN, SIZE_COLUMN] + list(spec_set["data"].get("fields") or [])
+
+        edited = st.data_editor(
+            [{column: row.get(column, "") for column in columns} for row in table],
+            num_rows="dynamic", width="stretch", hide_index=True,
+            column_order=columns, key=f"spec_editor_{set_id}",
+        )
+
+        new_field = st.text_input(
+            "Add a new column (optional)", key=f"spec_new_field_{set_id}",
+            placeholder="e.g. Fitted Sheet Pocket Depth",
+            help="Use Amazon's 'Product information' label, or 'Title contains' / "
+                 "'Description contains'. Fill it in after saving."
+        )
+
+        save_col, download_col = st.columns(2)
+
+        if save_col.button("💾 Save changes", key=f"spec_save_{set_id}", type="primary",
+                           width="stretch"):
+            try:
+                problems = update_spec_set(set_id, edited, [new_field] if new_field else [])
+                for problem in problems:
+                    st.warning(problem)
+                st.success(f"Saved '{spec_set['name']}'. Audits now use the corrected values.")
+                st.rerun()
+            except ValueError as error:
+                st.error(str(error))
+
+        download_col.download_button(
+            "⬇️ Download as Excel", data=spec_set_workbook(spec_set),
+            file_name=f"{spec_set['name']}.xlsx", mime=XLSX_MIME,
+            key=f"spec_download_{set_id}", width="stretch",
+        )
 
         confirm = st.checkbox(
             "I want to delete this specification set",
