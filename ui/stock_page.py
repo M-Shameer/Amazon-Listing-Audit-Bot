@@ -1,12 +1,13 @@
 """
 Stock & Buy Box page (version 0.23).
 
-1. Download the list template (CSV), fill in: Parent SKU, number of
-   variations, number of colours, (total listings), one listing link.
-2. Upload it once; it is saved and used next time.
+1. Saved Listings (shared with the Variation Matrix): download the
+   template, upload it once, or edit the list in the app.
+2. It is saved and used next time.
 3. Choose all SKUs or only some, click the button, and leave it.
-4. Only problems are shown: page not showing, out of stock, stand-alone,
-   Buy Box missing / with another seller, counts that don't match.
+4. Only problems are shown. Filter buttons: "Missing" and "Buy Box
+   missing" are on at the start; out of stock, stand-alone, Buy Box with
+   another seller and could-not-check can be turned on.
 """
 
 import io
@@ -17,8 +18,9 @@ from openpyxl.styles import Font, PatternFill
 
 from services.issue_report import rows_to_tsv
 from services.stock_check_service import (
-    template_csv, parse_list, save_list, load_saved_list, run_stock_check, TEMPLATE_COLUMNS,
+    run_stock_check, filter_issues, count_by_group, ISSUE_GROUPS, DEFAULT_GROUPS,
 )
+from ui.saved_listings import render_saved_listings_manager
 
 
 COLUMNS = ["Parent SKU", "ASIN", "Colour", "Variation", "Issue", "Details", "Link"]
@@ -46,52 +48,22 @@ def _workbook(issues):
 
 def render_stock_page():
 
-    # ---- 1. The list ----
+    # ---- 1. The list (shared with the Variation Matrix) ----
 
-    st.subheader("1. Your SKU list")
-
-    st.download_button(
-        "⬇️ Download Template CSV",
-        data=template_csv(),
-        file_name="stock_check_template.csv",
-        mime="text/csv",
-        help="Columns: " + ", ".join(TEMPLATE_COLUMNS),
-    )
+    st.subheader("1. Saved Listings")
 
     st.caption(
-        "One row per parent SKU: the number of variations (e.g. 2 for Pack of 2 and Pack of 4, "
-        "or 3 for 2/3/4 pieces), the number of colours, the total listings if you know it, and "
-        "the link (or ASIN) of ANY one listing of that parent. The bot finds every other ASIN "
-        "itself. Delete the example row."
+        "One row per parent listing: a name (Parent SKU), the number of variations (e.g. 2 for "
+        "Pack of 2 and Pack of 4, or 3 for 2/3/4 pieces), the number of colours, the total "
+        "listings if you know it, and the link (or ASIN) of ANY one listing of that parent. "
+        "The same list is used on the Variation Matrix page."
     )
 
-    upload = st.file_uploader("Upload your filled list (CSV or Excel)", type=["csv", "xlsx"],
-                              key="stock_list_upload")
-
-    if upload is not None:
-        data = upload.getvalue()
-        skus, problems = parse_list(upload.name, data)
-        if skus:
-            save_list(upload.name, data)
-            st.success(f"Saved: {len(skus)} SKU(s). The list is kept for next time.")
-        for problem in problems:
-            st.warning(problem)
-    else:
-        skus, problems = load_saved_list()
-        if skus:
-            st.caption(f"Using your saved list ({len(skus)} SKUs). Upload a new file to replace it.")
+    skus = render_saved_listings_manager("stock_lists")
 
     if not skus:
-        st.info("Download the template, fill it in and upload it to start.")
+        st.info("Download the template, fill it in and upload it, or add listings in the table.")
         return
-
-    with st.expander(f"See the list ({len(skus)} SKUs)"):
-        st.dataframe(
-            [{"Parent SKU": s["sku"], "Variations": s["variations"] or "",
-              "Colours": s["colours"] or "", "Total Listings": s["total"] or "",
-              "Link": s["url"]} for s in skus],
-            hide_index=True, use_container_width=True,
-        )
 
     # ---- 2. Which SKUs ----
 
@@ -111,7 +83,7 @@ def render_stock_page():
 
     if chosen:
         st.caption(f"{len(chosen)} SKU(s), about {expected} listing(s): roughly "
-                   f"{max(1, round(expected * 1.5 / 60))} minute(s). You can leave it running.")
+                   f"{max(1, round(expected * 2 / 60))} minute(s). You can leave it running.")
 
     if st.button("▶️ Run Stock & Buy Box Check", type="primary", disabled=not chosen,
                  use_container_width=True):
@@ -137,13 +109,29 @@ def render_stock_page():
 
     st.subheader("3. Problems found")
 
-    issues = report["issues"]
+    all_issues = report["issues"]
+
+    # Filter buttons: "Missing" and "Buy Box missing" are on at the start.
+    counts = count_by_group(all_issues)
+    options = list(ISSUE_GROUPS)
+
+    def label(group):
+        return f"{group} ({counts.get(group, 0)})"
+
+    try:
+        groups = st.pills("Show", options, selection_mode="multi", default=DEFAULT_GROUPS,
+                          format_func=label, key="stock_filter")
+    except Exception:
+        groups = st.multiselect("Show", options, default=DEFAULT_GROUPS, format_func=label,
+                                key="stock_filter")
+
+    issues = filter_issues(all_issues, groups or [])
     asins = {row["ASIN"] for row in issues if row["ASIN"]}
 
     first, second, third, fourth = st.columns(4)
     first.metric("SKUs checked", report["skus"])
     second.metric("Listings checked", report["checked"])
-    third.metric("Listings with problems", len(asins))
+    third.metric("ASINs shown", len(asins))
     fourth.metric("Seconds / listing", report["per_listing"] or "-")
 
     st.caption(f"Checked {report['checked_at']} · {report['seconds']} s in total.")
@@ -152,9 +140,13 @@ def render_stock_page():
         st.error("The check stopped early: " + report["stopped"]
                  + " Listings after that point were not checked.")
 
-    if not issues:
+    if not all_issues:
         st.success("✅ All listings are showing, in stock, with a Buy Box, "
                    "and the counts match your list.")
+        return
+
+    if not issues:
+        st.success("✅ Nothing in the chosen filters. Turn on other filters above to see the rest.")
         return
 
     st.dataframe(

@@ -67,6 +67,29 @@ ISSUE_BUY_BOX_LOST = "⚠️ Buy Box with another seller"
 ISSUE_NOT_READ = "⚠️ Could not be checked"
 ISSUE_COUNT = "⚠️ Count does not match"
 
+# The filter buttons above the results table: {button: issues it shows}.
+# "Missing" and "Buy Box missing" are on at the start.
+ISSUE_GROUPS = {
+    "Missing": (ISSUE_NOT_SHOWING, ISSUE_COUNT),
+    "Buy Box missing": (ISSUE_NO_BUY_BOX,),
+    "Out of stock": (ISSUE_OUT_OF_STOCK,),
+    "Stand-alone": (ISSUE_STAND_ALONE,),
+    "Buy Box with another seller": (ISSUE_BUY_BOX_LOST,),
+    "Could not be checked": (ISSUE_NOT_READ,),
+}
+DEFAULT_GROUPS = ["Missing", "Buy Box missing"]
+
+
+def filter_issues(issues, groups):
+    """Only the issues of the chosen filter buttons."""
+    wanted = {issue for group in groups for issue in ISSUE_GROUPS.get(group, ())}
+    return [row for row in issues if row["Issue"] in wanted]
+
+
+def count_by_group(issues):
+    return {group: sum(1 for row in issues if row["Issue"] in names)
+            for group, names in ISSUE_GROUPS.items()}
+
 
 # =========================================
 # THE LIST (TEMPLATE)
@@ -196,6 +219,73 @@ def save_list(name, data):
                              item["total"] or "", item["url"]])
         data = buffer.getvalue().encode("utf-8")
     SAVED_LIST.write_bytes(data)
+
+
+def save_listings(listings):
+    """
+    Save the whole Saved Listings list (after editing it in the app).
+    listings: [{"sku", "variations", "colours", "total", "url"}]
+    Rows without a name or a valid link are left out. Returns (saved, problems).
+    """
+
+    rows, problems, seen = [], [], set()
+
+    for number, item in enumerate(listings, start=1):
+
+        name = " ".join(str(item.get("sku") or "").split())
+        url = listing_url(item.get("url"))
+
+        if not name and not url:
+            continue
+
+        if not name or not url:
+            problems.append(f"Row {number}: needs both a name and an Amazon link or ASIN; left out.")
+            continue
+
+        if name in seen:
+            problems.append(f"Row {number}: the name '{name}' is used twice; the first is kept.")
+            continue
+
+        seen.add(name)
+        rows.append({"sku": name, "variations": _number(item.get("variations")),
+                     "colours": _number(item.get("colours")), "total": _number(item.get("total")),
+                     "url": url})
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(TEMPLATE_COLUMNS)
+    for item in rows:
+        writer.writerow([item["sku"], item["variations"] or "", item["colours"] or "",
+                         item["total"] or "", item["url"]])
+
+    SAVED_LIST.parent.mkdir(parents=True, exist_ok=True)
+    SAVED_LIST.write_bytes(buffer.getvalue().encode("utf-8"))
+
+    return rows, problems
+
+
+def add_listing(name, link, variations=None, colours=None, total=None):
+    """Add one listing to the saved list (or update the one with the same name)."""
+
+    url = listing_url(link)
+    name = " ".join(str(name or "").split())
+
+    if not name or not url:
+        raise ValueError("Give the listing a name and a valid Amazon UK link or ASIN.")
+
+    current, _ = load_saved_list()
+    others = [item for item in current if item["sku"] != name]
+    old = next((item for item in current if item["sku"] == name), {})
+
+    others.append({
+        "sku": name, "url": url,
+        "variations": variations or old.get("variations"),
+        "colours": colours or old.get("colours"),
+        "total": total or old.get("total"),
+    })
+
+    save_listings(others)
+    return url
 
 
 def load_saved_list():

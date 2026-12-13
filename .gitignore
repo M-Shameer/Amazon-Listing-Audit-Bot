@@ -27,3 +27,4 @@ config/update_source.txt
 
 # Your SKU list for the Stock & Buy Box check (business data)
 data/stock_check_list.csv
+data/pace.json

@@ -24,8 +24,11 @@ which uses get_engine().submit(...) and waits for the results.
 """
 
 import itertools
+import json
 import threading
 import time
+from datetime import date
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 from modules.amazon_session import (
@@ -43,17 +46,83 @@ ANALYSIS_WORKERS = 2
 STOP_STATUS = "LOCATION NOT VERIFIED"
 BLOCKED_STATUS = "BLOCKED BY AMAZON"
 
-# POLITE PACE. Opening many Amazon pages at once makes Amazon show its
-# security check (CAPTCHA). The bot never tries to get past that check;
-# it avoids causing it: a short gap between product pages, and a longer
-# gap (with no pages loaded ahead) once Amazon has shown a check.
+# POLITE PACE THAT ADJUSTS ITSELF. Opening Amazon pages too quickly makes
+# Amazon show its security check (CAPTCHA). The bot never tries to get
+# past that check; it avoids causing it:
+#   level 0 (normal): PAGE_GAP_SECONDS between pages, 2 pages loaded ahead
+#   level 1 (after a check): MEDIUM_GAP_SECONDS, 1 page ahead
+#   level 2 (after another check): SLOW_GAP_SECONDS, nothing ahead
+# Every CLEAN_PAGES_TO_SPEED_UP pages without a check it goes one level
+# faster again, and every new day starts at normal speed. The level is
+# kept in data/pace.json, so it survives Chrome or the bot restarting.
 PAGE_GAP_SECONDS = 1.5
+MEDIUM_GAP_SECONDS = 2.5
 SLOW_GAP_SECONDS = 4.0
+CLEAN_PAGES_TO_SPEED_UP = 50
 
-# The Stock & Buy Box check reads very little per page, so it may go a
-# little faster (it still slows down after a security check).
-QUICK_GAP_SECONDS = 1.0
-QUICK_PREFETCH = 3
+PACE_FILE = Path(__file__).resolve().parent.parent / "data" / "pace.json"
+
+
+class Pace:
+    """How fast pages may be opened (see above)."""
+
+    def __init__(self, file=None):
+        self.file = file
+        self.level = 0
+        self.clean_pages = 0
+        self.day = date.today().isoformat()
+        self._load()
+
+    def _load(self):
+        if not self.file:
+            return
+        try:
+            data = json.loads(Path(self.file).read_text(encoding="utf-8"))
+            if data.get("day") == self.day:
+                self.level = max(0, min(2, int(data.get("level", 0))))
+        except Exception:
+            pass
+
+    def _save(self):
+        if not self.file:
+            return
+        try:
+            Path(self.file).parent.mkdir(parents=True, exist_ok=True)
+            Path(self.file).write_text(json.dumps({"day": self.day, "level": self.level}),
+                                       encoding="utf-8")
+        except Exception:
+            pass
+
+    def _new_day(self):
+        today = date.today().isoformat()
+        if today != self.day:
+            self.day, self.level, self.clean_pages = today, 0, 0
+            self._save()
+
+    def gap(self):
+        self._new_day()
+        return (PAGE_GAP_SECONDS, MEDIUM_GAP_SECONDS, SLOW_GAP_SECONDS)[self.level]
+
+    def ahead(self):
+        self._new_day()
+        return (PREFETCH_AHEAD, 1, 0)[self.level]
+
+    def security_check(self):
+        self.level = min(2, self.level + 1)
+        self.clean_pages = 0
+        self._save()
+
+    def clean_page(self):
+        self.clean_pages += 1
+        if self.level and self.clean_pages >= CLEAN_PAGES_TO_SPEED_UP:
+            self.level -= 1
+            self.clean_pages = 0
+            self._save()
+
+    def describe(self):
+        return ("normal speed", "slower after a security check",
+                "slowest after security checks")[self.level]
+
 
 # When Amazon shows its check, a normal Chrome window opens on that page
 # so YOU can solve it. The audit waits this long, then continues.
@@ -173,7 +242,7 @@ class AuditEngine:
         self._last_work = time.monotonic()
         self._stopping = False
         self._last_open = 0.0
-        self._slow = False                       # after a security check
+        self.pace = Pace(PACE_FILE)
         self._pool = ThreadPoolExecutor(max_workers=ANALYSIS_WORKERS,
                                         thread_name_prefix="audit-analysis")
         self._thread = threading.Thread(target=self._run, name="audit-chrome", daemon=True)
@@ -227,6 +296,9 @@ class AuditEngine:
 
         if any(b.notice for b in active):
             return "Waiting for you to solve Amazon's security check in Chrome"
+
+        if self.pace.level:
+            return f"{len(active)} audit(s) running ({self.pace.describe()})"
 
         left = sum(len(b.items) - b.finished for b in active)
 
@@ -314,7 +386,7 @@ class AuditEngine:
                     self._lock.wait(timeout=2)
                     idle = time.monotonic() - self._last_work > IDLE_CLOSE_SECONDS
                 else:
-                    upcoming = self._upcoming(QUICK_PREFETCH if job[0].quick else PREFETCH_AHEAD)
+                    upcoming = self._upcoming(self.pace.ahead())
 
             if job is None:
                 if idle and self._browser is not None:
@@ -338,10 +410,7 @@ class AuditEngine:
                 self._browser.auto_set_tried = False
                 self._browser.prompted = False
 
-            if self._slow:
-                upcoming = []                   # no pages ahead after a check
-
-            self._browser.prefetch_ahead = len(upcoming) if upcoming else PREFETCH_AHEAD
+            self._browser.prefetch_ahead = len(upcoming)
             self._browser.upcoming = upcoming
             self._browser.next_url = upcoming[0] if upcoming else None
 
@@ -349,8 +418,8 @@ class AuditEngine:
 
             if result.get("overall_status") == BLOCKED_STATUS:
 
-                # Slow down from now on, and let the user solve the check.
-                self._slow = True
+                # Slow down (for today), and let the user solve the check.
+                self.pace.security_check()
 
                 if self._let_user_solve(batch, item["url"]):
                     self._wait_for_pace(batch)
@@ -369,6 +438,9 @@ class AuditEngine:
             result["asin"] = item.get("asin") or result.get("asin", "")
             batch.pages_read += 1
             self._last_work = time.monotonic()
+
+            if result.get("overall_status") != BLOCKED_STATUS:
+                self.pace.clean_page()
 
             if result.get("overall_status") == STOP_STATUS:
                 message = (result.get("errors") or ["Amazon is not using your saved postcode."])[0]
@@ -404,12 +476,8 @@ class AuditEngine:
     def _wait_for_pace(self, batch=None):
         """Keep a short gap between product pages (fewer security checks)."""
 
-        if self._slow:
-            gap = SLOW_GAP_SECONDS
-        elif batch is not None and batch.quick:
-            gap = min(QUICK_GAP_SECONDS, PAGE_GAP_SECONDS)
-        else:
-            gap = PAGE_GAP_SECONDS
+        gap = self.pace.gap()
+
         wait = self._last_open + gap - time.monotonic()
 
         if wait > 0:
