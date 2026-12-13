@@ -105,6 +105,7 @@ class AuditFlowTests(unittest.TestCase):
         self.addCleanup(audit_engine.reset_engine)
         with mock.patch.object(audit_engine, "AmazonBrowser", FakeBrowser), \
              mock.patch.object(audit_engine, "PAGE_GAP_SECONDS", 0), \
+             mock.patch.object(audit_engine, "PACE_FILE", None), \
              mock.patch.object(audit_service, "load_settings",
                                return_value={"expected_seller": "Northwind LTD"}), \
              mock.patch("modules.listing_content.extract_technical_details", return_value={}):
@@ -132,7 +133,3 @@ class AuditFlowTests(unittest.TestCase):
 
         self.assertEqual(result["overall_status"], "LOCATION NOT VERIFIED")
         self.assertEqual(result["content"], {})
-
-
-if __name__ == "__main__":
-    unittest.main()

@@ -144,6 +144,8 @@ class RunTests(unittest.TestCase):
         self.patches = [
             mock.patch.object(audit_engine, "AmazonBrowser", FakeBrowser),
             mock.patch.object(audit_engine, "PAGE_GAP_SECONDS", 0),
+            mock.patch.object(audit_engine, "MEDIUM_GAP_SECONDS", 0),
+            mock.patch.object(audit_engine, "PACE_FILE", None),
             mock.patch.object(stock, "read_stock_page", fake_read),
         ]
         for patch in self.patches:

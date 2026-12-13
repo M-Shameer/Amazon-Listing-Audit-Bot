@@ -55,6 +55,8 @@ class EngineTests(unittest.TestCase):
         self.patches = [
             mock.patch.object(audit_engine, "AmazonBrowser", FakeBrowser),
             mock.patch.object(audit_engine, "PAGE_GAP_SECONDS", 0),
+            mock.patch.object(audit_engine, "MEDIUM_GAP_SECONDS", 0),
+            mock.patch.object(audit_engine, "PACE_FILE", None),
             mock.patch.object(audit_engine, "read_product_page", fake_read),
             mock.patch.object(audit_engine, "analyse_product", fake_analyse),
         ]
@@ -125,6 +127,8 @@ class SecurityCheckTests(unittest.TestCase):
         self.patches = [
             mock.patch.object(audit_engine, "AmazonBrowser", FakeBrowser),
             mock.patch.object(audit_engine, "PAGE_GAP_SECONDS", 0),
+            mock.patch.object(audit_engine, "MEDIUM_GAP_SECONDS", 0),
+            mock.patch.object(audit_engine, "PACE_FILE", None),
             mock.patch.object(audit_engine, "SLOW_GAP_SECONDS", 0),
             mock.patch.object(audit_engine, "read_product_page", blocked_once),
             mock.patch.object(audit_engine, "analyse_product", fake_analyse),
@@ -148,6 +152,32 @@ class SecurityCheckTests(unittest.TestCase):
             results = audit_engine.get_engine().submit(items("G1", 5)).wait()
         self.assertEqual(len(self.reads), 1)          # no more pages after the check
         self.assertTrue(all(r["overall_status"] == "BLOCKED BY AMAZON" for r in results))
+
+
+class PaceTests(unittest.TestCase):
+
+    def test_slows_after_a_check_and_speeds_up_again(self):
+        pace = audit_engine.Pace(None)
+        self.assertEqual((pace.gap(), pace.ahead()), (audit_engine.PAGE_GAP_SECONDS, 2))
+        pace.security_check()
+        self.assertEqual((pace.gap(), pace.ahead()), (audit_engine.MEDIUM_GAP_SECONDS, 1))
+        pace.security_check()
+        pace.security_check()
+        self.assertEqual((pace.gap(), pace.ahead()), (audit_engine.SLOW_GAP_SECONDS, 0))
+        for _ in range(audit_engine.CLEAN_PAGES_TO_SPEED_UP):
+            pace.clean_page()
+        self.assertEqual(pace.level, 1)
+
+    def test_level_is_kept_for_today_only(self):
+        import tempfile, json, os
+        folder = tempfile.mkdtemp()
+        file = os.path.join(folder, "pace.json")
+        pace = audit_engine.Pace(file)
+        pace.security_check()
+        self.assertEqual(audit_engine.Pace(file).level, 1)          # survives a restart
+        with open(file, "w") as handle:
+            json.dump({"day": "2000-01-01", "level": 2}, handle)
+        self.assertEqual(audit_engine.Pace(file).level, 0)          # a new day: normal speed
 
 
 if __name__ == "__main__":
