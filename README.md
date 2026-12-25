@@ -100,6 +100,9 @@ The interface (`app.py`, `ui/`) only displays results. Browser work lives in `mo
 business logic in `services/`, reports in `reports/` and storage in `database/`. Checks are
 pure functions with unit tests.
 
+More diagrams (layered architecture, one audit run, the life of a finding, install and update
+flow) are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ## Tech stack
 
 Python · Streamlit · Playwright (Chromium) · SQLite · openpyxl · Pillow · NumPy ·
